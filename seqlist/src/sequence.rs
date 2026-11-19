@@ -73,7 +73,7 @@ impl<T> Sequence for Vec<T> {
 // Checkpoint 3: Generic code
 // Write a function that takes any type implementing your trait, removes all its elements from the front, and returns them in order as a vector. It must work unchanged with both your list and a vector.
 /// Removes every element from the front of sequence, returning them in order.
-fn drain_all<S: Sequence>(sequence: &mut S) -> Vec<S::Item> {
+pub fn drain_all<S: Sequence>(sequence: &mut S) -> Vec<S::Item> {
     let mut v = Vec::with_capacity(sequence.len());
     while let Some(item) = sequence.pop_front() {
         v.push(item);

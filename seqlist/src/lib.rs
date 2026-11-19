@@ -9,6 +9,7 @@
 
 mod list;
 pub use list::SinglyLinkedList;
+pub use sequence::{Sequence, drain_all};
 mod sequence;
 
 #[cfg(test)]
