@@ -1,0 +1,3 @@
+[workspace]
+members = ["seqlist"]
+resolver = "3"

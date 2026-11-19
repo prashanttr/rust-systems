@@ -2,6 +2,9 @@
 //! A singly linked list that can hold elements of any type: integers, strings, your own structs.
 //! It must be able to represent an empty list.
 //! It should track its length so that asking for the length doesn’t require walking the list.
+
+use crate::sequence::Sequence;
+
 #[derive(Debug)]
 struct Node<T> {
     item: T,
@@ -13,4 +16,123 @@ struct Node<T> {
 pub struct SinglyLinkedList<T> {
     len: usize,
     head: Option<Box<Node<T>>>,
+}
+
+impl<T> Default for SinglyLinkedList<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> SinglyLinkedList<T> {
+    /// Creates an empty list.
+    pub fn new() -> Self {
+        Self {
+            len: 0,
+            head: None,
+        }
+    }
+}
+
+impl<T> Sequence for SinglyLinkedList<T> {
+    type Item = T;
+
+    fn push_front(&mut self, item: Self::Item) {
+        let node: Node<T> = Node { item, next: self.head.take() };
+        self.head = Some(Box::new(node));
+        self.len += 1;
+    }
+
+    fn pop_front(&mut self) -> Option<Self::Item> {
+        self.head.take().map(|node| {
+            self.head = node.next;
+            self.len -= 1;
+            node.item
+        })
+    }
+
+    fn peek_front(&self) -> Option<&Self::Item> {
+        self.head.as_ref().map(|node| &node.item)
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn reverse(&mut self) {
+        let mut current = self.head.take();
+        let mut reverse: Option<Box<Node<T>>> = None;
+        while let Some(mut node) = current {
+            current = node.next;
+            node.next = reverse;
+            reverse = Some(node);
+        }
+
+        self.head = reverse;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    
+    #[test]
+    fn push_pop_and_len() {
+        let mut list = SinglyLinkedList::new();
+        list.push_front(1);
+        list.push_front(2);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list.peek_front(), Some(&2));
+        assert_eq!(list.pop_front(), Some(2));
+        assert_eq!(list.pop_front(), Some(1));
+        assert!(list.is_empty());
+        assert_eq!(list.len(), 0);
+        assert_eq!(list.pop_front(), None);
+        assert_eq!(list.len(), 0);
+        assert!(list.is_empty());
+    }
+
+    #[test]
+    fn reverse() {
+        let mut list = SinglyLinkedList::new();
+        list.push_front(1);
+        list.push_front(2);
+        list.reverse();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list.pop_front(), Some(1));
+        assert_eq!(list.pop_front(), Some(2));
+        assert_eq!(list.len(), 0);
+        assert!(list.is_empty());
+        assert_eq!(list.pop_front(), None);
+        assert_eq!(list.len(), 0);
+        list.reverse();
+        assert_eq!(list.len(), 0);
+        list.push_front(1);
+        list.push_front(2);
+        list.push_front(3);
+        list.reverse();
+        assert_eq!(list.pop_front(), Some(1));
+        assert_eq!(list.pop_front(), Some(2));
+        assert_eq!(list.pop_front(), Some(3));
+        assert!(list.is_empty());
+        assert_eq!(list.pop_front(), None);
+        assert_eq!(list.len(), 0);
+    }
+
+    #[test]
+    fn string_push_pop_and_len() {
+        let mut list = SinglyLinkedList::new();
+        list.push_front(String::from("1"));
+        list.push_front(String::from("2"));
+        assert_eq!(list.len(), 2);
+        assert_eq!(list.peek_front(), Some(&String::from("2")));
+        assert_eq!(list.pop_front(), Some(String::from("2")));
+        assert_eq!(list.pop_front(), Some(String::from("1")));
+        assert!(list.is_empty());
+        assert_eq!(list.len(), 0);
+        assert_eq!(list.pop_front(), None);
+        assert_eq!(list.len(), 0);
+        assert!(list.is_empty());
+
+    }
 }
