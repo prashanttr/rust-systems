@@ -27,10 +27,7 @@ impl<T> Default for SinglyLinkedList<T> {
 impl<T> SinglyLinkedList<T> {
     /// Creates an empty list.
     pub fn new() -> Self {
-        Self {
-            len: 0,
-            head: None,
-        }
+        Self { len: 0, head: None }
     }
 }
 
@@ -38,7 +35,10 @@ impl<T> Sequence for SinglyLinkedList<T> {
     type Item = T;
 
     fn push_front(&mut self, item: Self::Item) {
-        let node: Node<T> = Node { item, next: self.head.take() };
+        let node: Node<T> = Node {
+            item,
+            next: self.head.take(),
+        };
         self.head = Some(Box::new(node));
         self.len += 1;
     }
@@ -75,7 +75,7 @@ impl<T> Sequence for SinglyLinkedList<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    
+
     #[test]
     fn push_pop_and_len() {
         let mut list = SinglyLinkedList::new();
@@ -133,6 +133,5 @@ mod tests {
         assert_eq!(list.pop_front(), None);
         assert_eq!(list.len(), 0);
         assert!(list.is_empty());
-
     }
 }

@@ -31,7 +31,9 @@ pub trait Sequence {
     fn len(&self) -> usize;
 
     /// Check if sequence is empty.
-    fn is_empty(&self) -> bool { self.len() == 0 }
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 
     /// Reverse the sequence in place.
     fn reverse(&mut self);
@@ -47,7 +49,11 @@ impl<T> Sequence for Vec<T> {
 
     /// Removes from the front of the Vec - O(n)
     fn pop_front(&mut self) -> Option<Self::Item> {
-        if self.is_empty() { None } else { Some(self.remove(0)) }
+        if self.is_empty() {
+            None
+        } else {
+            Some(self.remove(0))
+        }
     }
 
     fn peek_front(&self) -> Option<&Self::Item> {
@@ -64,9 +70,21 @@ impl<T> Sequence for Vec<T> {
     }
 }
 
+// Checkpoint 3: Generic code
+// Write a function that takes any type implementing your trait, removes all its elements from the front, and returns them in order as a vector. It must work unchanged with both your list and a vector.
+/// Removes every element from the front of sequence, returning them in order.
+fn drain_all<S: Sequence>(sequence: &mut S) -> Vec<S::Item> {
+    let mut v = Vec::with_capacity(sequence.len());
+    while let Some(item) = sequence.pop_front() {
+        v.push(item);
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::sequence::Sequence;
+    use super::*;
+    use crate::{SinglyLinkedList, sequence::Sequence};
 
     #[test]
     fn push_pop_and_len() {
@@ -125,7 +143,26 @@ mod tests {
         assert_eq!(v.pop_front(), None);
         assert_eq!(Sequence::len(&v), 0);
         assert!(Sequence::is_empty(&v));
-
     }
 
+    #[test]
+    fn test_drain_all() {
+        let mut list = SinglyLinkedList::new();
+        let mut v = Vec::new();
+        list.push_front(1);
+        v.push_front(1);
+        list.push_front(2);
+        v.push_front(2);
+        list.push_front(3);
+        v.push_front(3);
+        list.push_front(4);
+        v.push_front(4);
+        list.push_front(5);
+        v.push_front(5);
+        let result = drain_all(&mut list);
+        assert_eq!(result, drain_all(&mut v));
+        assert_eq!(result, vec![5, 4, 3, 2, 1]);
+        assert!(v.is_empty());
+        assert!(list.is_empty());
+    }
 }
