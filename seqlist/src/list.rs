@@ -3,6 +3,9 @@
 //! It must be able to represent an empty list.
 //! It should track its length so that asking for the length doesn’t require walking the list.
 
+use core::fmt;
+use std::fmt::Display;
+
 use crate::sequence::Sequence;
 
 #[derive(Debug)]
@@ -117,6 +120,21 @@ impl<T> FromIterator<T> for SinglyLinkedList<T> {
         }
         list.reverse();
         list
+    }
+}
+
+impl<T: Display> fmt::Display for SinglyLinkedList<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.head.is_none() {
+            return write!(f, "[]");
+        }
+        for (i, item) in self.iter().enumerate() {
+            if i > 0 {
+                write!(f, " -> ")?;
+            }
+            write!(f, "{item}")?;
+        }
+        Ok(())
     }
 }
 
@@ -251,5 +269,13 @@ mod tests {
         assert_eq!(list.len(), 5);
         drain_all(&mut list);
         assert_eq!(list.iter().copied().collect::<Vec<_>>(), vec![]);
+    }
+
+    #[test]
+    fn display_test() {
+        let list: SinglyLinkedList<usize> = (1..=5).collect();
+        assert_eq!(format!("{}", list), "1 -> 2 -> 3 -> 4 -> 5");
+        let empty_list: SinglyLinkedList<usize> = SinglyLinkedList::new();
+        assert_eq!(format!("{}", empty_list), "[]");
     }
 }
