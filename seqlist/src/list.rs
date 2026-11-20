@@ -72,8 +72,35 @@ impl<T> Sequence for SinglyLinkedList<T> {
     }
 }
 
+/// Iterator for SinglyLinkedList.
+pub struct Iter<'a, T> {
+    next_item: Option<&'a Node<T>>,
+}
+
+impl<'a, T> Iterator for Iter<'a, T> {
+    type Item = &'a T;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_item.map(|node| {
+            self.next_item = node.next.as_deref();
+            &node.item
+        })
+    }
+}
+
+impl<T> SinglyLinkedList<T> {
+    /// Returns an iterator over references to the elements, front to back.
+    pub fn iter(&self) -> Iter<'_, T> {
+        Iter {
+            next_item: self.head.as_deref(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use crate::drain_all;
+
     use super::*;
 
     #[test]
@@ -121,7 +148,7 @@ mod tests {
 
     #[test]
     fn string_push_pop_and_len() {
-        let mut list = SinglyLinkedList::new();
+        let mut list: SinglyLinkedList<String> = SinglyLinkedList::new();
         list.push_front(String::from("1"));
         list.push_front(String::from("2"));
         assert_eq!(list.len(), 2);
@@ -133,5 +160,41 @@ mod tests {
         assert_eq!(list.pop_front(), None);
         assert_eq!(list.len(), 0);
         assert!(list.is_empty());
+    }
+
+    #[test]
+    fn iterator_test() {
+        let mut list = SinglyLinkedList::new();
+        list.push_front(1);
+        list.push_front(2);
+        list.push_front(3);
+        list.push_front(4);
+        list.push_front(5);
+
+        let mut iter: Iter<i32> = list.iter();
+        assert_eq!(iter.next(), Some(&5));
+        assert_eq!(list.len(), 5);
+        assert_eq!(iter.next(), Some(&4));
+        assert_eq!(list.len(), 5);
+        assert_eq!(iter.next(), Some(&3));
+        assert_eq!(list.len(), 5);
+        assert_eq!(iter.next(), Some(&2));
+        assert_eq!(list.len(), 5);
+        assert_eq!(iter.next(), Some(&1));
+        assert_eq!(list.len(), 5);
+        assert_eq!(iter.next(), None);
+        assert_eq!(list.len(), 5);
+
+        let mut v: Vec<i32> = vec![];
+        for i in list.iter() {
+            v.push(*i);
+        }
+        assert_eq!(v, vec![5, 4, 3, 2, 1]);
+        drain_all(&mut list);
+        drain_all(&mut v);
+        for i in list.iter() {
+            v.push(*i);
+        }
+        assert_eq!(v, vec![]);
     }
 }
