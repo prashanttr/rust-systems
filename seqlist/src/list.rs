@@ -97,6 +97,29 @@ impl<T> SinglyLinkedList<T> {
     }
 }
 
+impl<'a, T> IntoIterator for &'a SinglyLinkedList<T> {
+    type Item = &'a T;
+    
+    type IntoIter = Iter<'a, T>;
+    
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+    
+    
+}
+
+impl<T> FromIterator<T> for SinglyLinkedList<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        let mut list = SinglyLinkedList::new();
+        for i in iter {
+            list.push_front(i);
+        }
+        list.reverse();
+        list
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::drain_all;
@@ -196,5 +219,37 @@ mod tests {
             v.push(*i);
         }
         assert_eq!(v, vec![]);
+    }
+
+    #[test]
+    fn into_iterator_test() {
+        let mut list = SinglyLinkedList::new();
+        list.push_front(1);
+        list.push_front(2);
+        list.push_front(3);
+        list.push_front(4);
+        list.push_front(5);
+
+        let mut v: Vec<i32> = vec![];
+        for i in &list {
+            v.push(*i);
+        }
+        assert_eq!(list.len(), 5);
+        assert_eq!(v, vec![5, 4, 3, 2, 1]);
+        drain_all(&mut list);
+        drain_all(&mut v);
+        for i in &list {
+            v.push(*i);
+        }
+        assert_eq!(v, vec![]);
+    }
+
+    #[test]
+    fn from_iter_test() {
+        let mut list: SinglyLinkedList<usize> = (1..=5).collect();
+        assert_eq!(list.iter().copied().collect::<Vec<_>>(), vec![1, 2, 3, 4, 5]);
+        assert_eq!(list.len(), 5);
+        drain_all(&mut list);
+        assert_eq!(list.iter().copied().collect::<Vec<_>>(), vec![]);
     }
 }
