@@ -138,6 +138,14 @@ impl<T: Display> fmt::Display for SinglyLinkedList<T> {
     }
 }
 
+impl<T> Drop for SinglyLinkedList<T> {
+    fn drop(&mut self) {
+        let mut current = self.head.take();
+        while let Some(mut node) = current {
+            current = node.next.take();
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use crate::drain_all;

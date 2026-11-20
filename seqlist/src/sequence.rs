@@ -13,10 +13,6 @@
 //!
 //! Implement the trait for your list and for Rust’s standard vector (treat index 0 as the front).
 
-use std::iter;
-
-use crate::SinglyLinkedList;
-
 /// A sequence that supports adding, removing and inspecting elements at the front.
 pub trait Sequence {
     /// The item within the sequence.
