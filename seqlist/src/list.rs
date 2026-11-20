@@ -102,14 +102,34 @@ impl<T> SinglyLinkedList<T> {
 
 impl<'a, T> IntoIterator for &'a SinglyLinkedList<T> {
     type Item = &'a T;
-    
+
     type IntoIter = Iter<'a, T>;
-    
+
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
-    
-    
+}
+/// An owning iterator over a `SinglyLinkedList`, yielding its elements by value.
+pub struct IntoIter<T> {
+    list: SinglyLinkedList<T>,
+}
+
+impl<T> Iterator for IntoIter<T> {
+    type Item = T;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.list.pop_front()
+    }
+}
+
+impl<T> IntoIterator for SinglyLinkedList<T> {
+    type Item = T;
+
+    type IntoIter = IntoIter<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        IntoIter { list: self }
+    }
 }
 
 impl<T> FromIterator<T> for SinglyLinkedList<T> {
@@ -273,7 +293,10 @@ mod tests {
     #[test]
     fn from_iter_test() {
         let mut list: SinglyLinkedList<usize> = (1..=5).collect();
-        assert_eq!(list.iter().copied().collect::<Vec<_>>(), vec![1, 2, 3, 4, 5]);
+        assert_eq!(
+            list.iter().copied().collect::<Vec<_>>(),
+            vec![1, 2, 3, 4, 5]
+        );
         assert_eq!(list.len(), 5);
         drain_all(&mut list);
         assert_eq!(list.iter().copied().collect::<Vec<_>>(), vec![]);
