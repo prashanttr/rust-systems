@@ -1,11 +1,10 @@
-//! Checkpoint 1: The list
-//! A singly linked list that can hold elements of any type: integers, strings, your own structs.
-//! It must be able to represent an empty list.
-//! It should track its length so that asking for the length doesn’t require walking the list.
+//! A singly linked list that can hold elements of any type: integers, strings, your own structs with the following functionality:
+//! - represent an empty list.
+//! - track its length so that asking for the length doesn’t require walking the list.
+//! - reverse the list.
+//! - iterators
 
-use core::fmt;
-use std::fmt::Display;
-
+use std::fmt;
 use crate::sequence::Sequence;
 
 #[derive(Debug)]
@@ -38,7 +37,7 @@ impl<T> Sequence for SinglyLinkedList<T> {
     type Item = T;
 
     fn push_front(&mut self, item: Self::Item) {
-        let node: Node<T> = Node {
+        let node = Node {
             item,
             next: self.head.take(),
         };
@@ -56,6 +55,10 @@ impl<T> Sequence for SinglyLinkedList<T> {
 
     fn peek_front(&self) -> Option<&Self::Item> {
         self.head.as_ref().map(|node| &node.item)
+    }
+
+    fn peek_front_mut(&mut self) -> Option<&mut Self::Item> {
+        self.head.as_mut().map(|node| &mut node.item)
     }
 
     fn len(&self) -> usize {
@@ -143,8 +146,8 @@ impl<T> FromIterator<T> for SinglyLinkedList<T> {
     }
 }
 
-impl<T: Display> fmt::Display for SinglyLinkedList<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<T: fmt::Display> fmt::Display for SinglyLinkedList<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.head.is_none() {
             return write!(f, "[]");
         }
@@ -166,6 +169,7 @@ impl<T> Drop for SinglyLinkedList<T> {
         }
     }
 }
+
 #[cfg(test)]
 mod tests {
     use crate::drain_all;
@@ -308,5 +312,35 @@ mod tests {
         assert_eq!(format!("{}", list), "1 -> 2 -> 3 -> 4 -> 5");
         let empty_list: SinglyLinkedList<usize> = SinglyLinkedList::new();
         assert_eq!(format!("{}", empty_list), "[]");
+    }
+
+    #[test]
+    fn owned_into_iterator_test() {
+        let list: SinglyLinkedList<usize> = (1..=5).collect();
+        assert_eq!(
+            list.into_iter().collect::<Vec<usize>>(),
+            vec![1, 2, 3, 4, 5]
+        );
+        let list2: SinglyLinkedList<usize> = SinglyLinkedList::new();
+        assert_eq!(
+            list2.into_iter().collect::<Vec<usize>>(),
+            vec![]
+        );
+
+        let str_list: SinglyLinkedList<String> = (1..=5).map(|n| n.to_string()).collect();
+        assert_eq!(
+            str_list.into_iter().collect::<Vec<String>>(),
+            vec!["1", "2", "3", "4", "5"]
+        );
+    }
+
+    #[test]
+    fn drop_large_and_partial() {
+        let list: SinglyLinkedList<usize> = (0..1_000_000).collect();
+        let mut it = list.into_iter();
+        assert_eq!(it.next(), Some(0));
+        assert_eq!(it.next(), Some(1));
+
+        drop(it);
     }
 }

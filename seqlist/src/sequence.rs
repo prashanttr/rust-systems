@@ -27,6 +27,9 @@ pub trait Sequence {
     /// Peek into the front of the sequence.
     fn peek_front(&self) -> Option<&Self::Item>;
 
+    /// Peek into the front of the sequence and return mutable option.
+    fn peek_front_mut(&mut self) -> Option<&mut Self::Item>;
+
     /// Length of the sequence.
     fn len(&self) -> usize;
 
@@ -58,6 +61,10 @@ impl<T> Sequence for Vec<T> {
 
     fn peek_front(&self) -> Option<&Self::Item> {
         self.first()
+    }
+
+    fn peek_front_mut(&mut self) -> Option<&mut Self::Item> {
+        self.first_mut()
     }
 
     fn len(&self) -> usize {
@@ -164,5 +171,21 @@ mod tests {
         assert_eq!(result, vec![5, 4, 3, 2, 1]);
         assert!(v.is_empty());
         assert!(list.is_empty());
+    }
+
+    #[test]
+    fn test_peek_front_mut() {
+        let mut list: SinglyLinkedList<usize> = (1..=5).collect();
+        if let Some(front) = list.peek_front_mut() {
+            *front = 42;
+        }
+        assert_eq!(list.peek_front(), Some(&42));
+
+        let mut v: Vec<usize> = (1..=5).collect();
+        if let Some(front) = v.peek_front_mut() {
+            *front = 42;
+        }
+        assert_eq!(v.peek_front(), Some(&42));
+        assert_eq!(SinglyLinkedList::<usize>::new().peek_front_mut(), None);
     }
 }
