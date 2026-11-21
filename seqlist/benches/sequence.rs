@@ -1,6 +1,6 @@
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
+use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use seqlist::{Sequence, SinglyLinkedList};
-use std::{hint::black_box};
+use std::hint::black_box;
 
 fn bench_push_front(c: &mut Criterion) {
     let mut group = c.benchmark_group("push_front");
