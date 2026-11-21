@@ -4,8 +4,8 @@
 //! - reverse the list.
 //! - iterators
 
-use std::fmt;
 use crate::sequence::Sequence;
+use std::fmt;
 
 #[derive(Debug)]
 struct Node<T> {
@@ -322,10 +322,7 @@ mod tests {
             vec![1, 2, 3, 4, 5]
         );
         let list2: SinglyLinkedList<usize> = SinglyLinkedList::new();
-        assert_eq!(
-            list2.into_iter().collect::<Vec<usize>>(),
-            vec![]
-        );
+        assert_eq!(list2.into_iter().collect::<Vec<usize>>(), vec![]);
 
         let str_list: SinglyLinkedList<String> = (1..=5).map(|n| n.to_string()).collect();
         assert_eq!(
