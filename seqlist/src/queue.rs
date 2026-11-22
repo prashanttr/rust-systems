@@ -7,7 +7,10 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 use crate::sequence::{BackSequence, Sequence};
-use std::{fmt, ptr::{self, null_mut}};
+use std::{
+    fmt,
+    ptr::{self, null_mut},
+};
 
 struct Node<T> {
     item: T,
@@ -131,7 +134,9 @@ impl<T> BackSequence for Queue<T> {
         } else {
             // SAFETY: `head` is non-null, so by the invariant `tail` is too, and it points
             // to the live last node. We hold `&mut self`, so nothing else is accessing it.
-            unsafe { (*self.tail).next = node; }
+            unsafe {
+                (*self.tail).next = node;
+            }
         }
         self.tail = node;
         self.len += 1;
@@ -166,7 +171,7 @@ impl<T> BackSequence for Queue<T> {
         // is tied to `&self`, preventing mutation while it exists.
         unsafe { self.tail.as_ref() }.map(|node| &node.item)
     }
-    
+
     fn peek_back_mut(&mut self) -> Option<&mut Self::Item> {
         // SAFETY: `tail` is null or points to a live node. The reference
         // is tied to `&mut self`, ensuring exclusive access.

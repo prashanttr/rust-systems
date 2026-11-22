@@ -234,5 +234,4 @@ mod tests {
         assert_eq!(queue.pop_back().as_deref(), Some("again"));
         assert_eq!(queue.pop_back(), None);
     }
-
 }

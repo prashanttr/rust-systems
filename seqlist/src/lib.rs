@@ -13,5 +13,5 @@ mod sequence;
 #[allow(unsafe_code)]
 mod queue;
 pub use list::SinglyLinkedList;
-pub use sequence::{BackSequence, Sequence, drain_all};
 pub use queue::Queue;
+pub use sequence::{BackSequence, Sequence, drain_all};
