@@ -88,10 +88,25 @@ pub fn drain_all<S: Sequence>(sequence: &mut S) -> Vec<S::Item> {
     v
 }
 
+/// A sequence that also supports adding, removing and inspecting at the back.
+pub trait BackSequence: Sequence {
+    /// Adds an element at the back.
+    fn push_back(&mut self, item: Self::Item);
+
+    /// Removes an element at the back.
+    fn pop_back(&mut self) -> Option<Self::Item>;
+
+    /// Peek into the back of the sequence.
+    fn peek_back(&self) -> Option<&Self::Item>;
+
+    /// Peek into the back of the sequence and return mutable option.
+    fn peek_back_mut(&mut self) -> Option<&mut Self::Item>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{SinglyLinkedList, sequence::Sequence};
+    use crate::{Queue, SinglyLinkedList, sequence::Sequence};
 
     #[test]
     fn push_pop_and_len() {
@@ -188,4 +203,36 @@ mod tests {
         assert_eq!(v.peek_front(), Some(&42));
         assert_eq!(SinglyLinkedList::<usize>::new().peek_front_mut(), None);
     }
+
+    #[test]
+    fn queue_back_operations_preserve_links_and_length() {
+        let mut queue = Queue::new();
+        assert_eq!(queue.pop_back(), None);
+        assert_eq!(queue.peek_back(), None);
+        assert_eq!(queue.peek_back_mut(), None);
+
+        queue.push_back(String::from("one"));
+        assert_eq!(queue.peek_back().map(String::as_str), Some("one"));
+        assert_eq!(queue.pop_back().as_deref(), Some("one"));
+        assert!(queue.is_empty());
+
+        queue.push_back(String::from("one"));
+        queue.push_back(String::from("two"));
+        queue.push_back(String::from("three"));
+        queue.peek_back_mut().unwrap().push('!');
+        assert_eq!(queue.pop_back().as_deref(), Some("three!"));
+        assert_eq!(queue.len(), 2);
+        assert_eq!(queue.peek_back().map(String::as_str), Some("two"));
+        queue.push_back(String::from("four"));
+        queue.reverse();
+        assert_eq!(queue.pop_back().as_deref(), Some("one"));
+        assert_eq!(queue.pop_front().as_deref(), Some("four"));
+        assert_eq!(queue.pop_back().as_deref(), Some("two"));
+        assert!(queue.is_empty());
+        queue.push_front(String::from("again"));
+        assert_eq!(queue.peek_back().map(String::as_str), Some("again"));
+        assert_eq!(queue.pop_back().as_deref(), Some("again"));
+        assert_eq!(queue.pop_back(), None);
+    }
+
 }

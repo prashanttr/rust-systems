@@ -4,13 +4,14 @@
 //! It must be able to represent an empty list.
 //! It should track its length so that asking for the length doesn’t require walking the list.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![warn(missing_docs)]
 
 mod list;
-pub use list::SinglyLinkedList;
-pub use sequence::{Sequence, drain_all};
 mod sequence;
 
-#[cfg(test)]
-mod tests {}
+#[allow(unsafe_code)]
+mod queue;
+pub use list::SinglyLinkedList;
+pub use sequence::{BackSequence, Sequence, drain_all};
+pub use queue::Queue;
