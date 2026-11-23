@@ -8,10 +8,10 @@
 #![warn(missing_docs)]
 
 mod list;
-mod sequence;
-
 #[allow(unsafe_code)]
 mod queue;
+mod sequence;
+
 pub use list::SinglyLinkedList;
 pub use queue::Queue;
 pub use sequence::{BackSequence, Sequence, drain_all};
