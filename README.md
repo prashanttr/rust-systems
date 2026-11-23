@@ -1,48 +1,155 @@
-Problem: a generic linked list and a sequence abstraction
+# seqlist
 
-Goal: build a singly linked list that works with any element type, define a trait describing “a sequence you can push to and pop from the front”, and make both your list and Rust’s built-in vector satisfy that trait.
+[![CI](https://github.com/prashanttr/rust-prod-practice/actions/workflows/ci.yml/badge.svg)](https://github.com/prashanttr/rust-prod-practice/actions/workflows/ci.yml)
 
-Checkpoint 1: The list
-A singly linked list that can hold elements of any type: integers, strings, your own structs.
-It must be able to represent an empty list.
-It should track its length so that asking for the length doesn’t require walking the list.
-Checkpoint 2: The trait
+Generic linked lists in Rust, built as a learning project with production
+practices: two list implementations behind a shared trait, unit and
+property-based tests, Miri checks for the `unsafe` code, Criterion benchmarks,
+and CI.
 
-Define a trait for a front-accessible sequence that supports:
+- **`SinglyLinkedList<T>`**: a safe, `Box`-linked list with O(1) push and pop
+  at the front.
+- **`Queue<T>`**: a raw-pointer list with a tail pointer, giving O(1)
+  `push_back` and `pop_front` (FIFO). All `unsafe` code in the crate lives here.
+- **`Sequence` / `BackSequence`**: traits for front and back operations,
+  implemented by both lists (and `Sequence` by `Vec`).
 
-adding an element at the front
-removing and returning the front element, or nothing if empty
-looking at the front element without removing it
-the number of elements
-whether it’s empty. Give this one a default implementation in terms of the length, so implementors get it for free.
-reversing the sequence in place, in linear time, without allocating new nodes
+## Usage
 
-The element type should be declared by each implementor of the trait, not passed in by every caller.
+```rust
+use seqlist::{BackSequence, Queue, Sequence, SinglyLinkedList, drain_all};
 
-Implement the trait for your list and for Rust’s standard vector (treat index 0 as the front).
+// A singly linked list: push and pop at the front.
+let mut list: SinglyLinkedList<i32> = (1..=3).collect();
+list.push_front(0);
+assert_eq!(list.to_string(), "0 -> 1 -> 2 -> 3");
+assert_eq!(list.pop_front(), Some(0));
+list.reverse();
+assert_eq!(list.iter().copied().collect::<Vec<_>>(), vec![3, 2, 1]);
 
-Checkpoint 3: Generic code
+// A FIFO queue: push at the back, pop at the front, both O(1).
+let mut queue = Queue::new();
+queue.push_back("a");
+queue.push_back("b");
+queue.push_front("start");
+assert_eq!(queue.peek_back(), Some(&"b"));
+assert_eq!(queue.pop_front(), Some("start"));
+for item in &queue {
+    println!("{item}");
+}
 
-Write a function that takes any type implementing your trait, removes all its elements from the front, and returns them in order as a vector. It must work unchanged with both your list and a vector.
+// Generic code works with any Sequence, including Vec.
+let mut v = vec![1, 2, 3];
+assert_eq!(drain_all(&mut v), vec![1, 2, 3]);
+assert_eq!(drain_all(&mut queue), vec!["a", "b"]);
+```
 
-Checkpoint 4: Making the list feel built-in
+## API and costs
 
-Using standard library traits:
+| Operation | `SinglyLinkedList` | `Queue` | `Vec` (via `Sequence`) |
+|---|---|---|---|
+| `push_front` / `pop_front` | O(1) | O(1) | O(n) |
+| `peek_front` / `peek_front_mut` | O(1) | O(1) | O(1) |
+| `push_back` | not available | O(1) | not implemented |
+| `pop_back` | not available | **O(n)**: walks from the head | not implemented |
+| `peek_back` / `peek_back_mut` | not available | O(1) | not implemented |
+| `len` | O(1) | O(1) | O(1) |
+| `reverse` | O(n), in place | O(n), in place | O(n), in place |
 
-An empty list can be created with Rust’s standard “default value” mechanism.
-You can iterate over the list by reference without consuming it.
-You can build a list by collecting from any iterator, and the order is preserved: collecting 1 through 5 gives a list whose front is 1.
-The list can be printed as 1 -> 2 -> 3, and an empty list prints as []. Printing should be available only when the elements themselves are printable.
-Dropping a list of one million elements must not crash.
-Stretch
-Iterating over the list in a for loop, both by reference and by consuming it.
-Getting a mutable reference to the front element.
-Behaviors to test
-Push 1, push 2: length is 2, the front is 2, popping gives 2, then 1, then nothing.
-Reversing an empty list and a one-element list both work.
-Collect 1 to 5, reverse: iteration gives 5, 4, 3, 2, 1.
-A list of strings works the same as a list of integers.
-Draining a reversed list and a reversed vector with the same generic function gives the same result.
-A million-element list can be created and dropped.
+Both lists also implement:
 
-Send it over at each checkpoint, or whenever you get stuck, and we’ll go through it.
+- `iter()` and `for x in &list` (borrowing iteration)
+- `for x in list` / `into_iter()` (owning iteration, consumes the list)
+- `FromIterator`, so `(1..=5).collect::<Queue<_>>()` works
+- `Display` (`1 -> 2 -> 3`, or `[]` when empty) when `T: Display`
+- `Default`
+- an iterative `Drop`, so dropping a list of millions of nodes doesn't
+  overflow the stack
+
+`drain_all(&mut s)` pops every element of any `Sequence` and returns them in
+order.
+
+## Safety
+
+`SinglyLinkedList` uses no `unsafe` code. The crate is compiled with
+`#![deny(unsafe_code)]`, and only the `queue` module is allowed to use it.
+
+`Queue` manages nodes with `Box::into_raw` and `Box::from_raw`. Its invariants
+are documented on the type, and every `unsafe` block has a `// SAFETY:` comment
+explaining why it upholds them (enforced by
+`clippy::undocumented_unsafe_blocks`). It has been checked with:
+
+- unit tests and a property-based model test against `VecDeque`
+- **Miri** (undefined behavior, aliasing violations, leaks)
+- **Valgrind** (invalid reads and writes, leaks)
+- a drop-counting test (every element dropped exactly once)
+
+## Testing
+
+```bash
+cargo test                                  # unit, integration and property tests
+cargo clippy --all-targets -- -D warnings   # lints, warnings as errors
+
+# Miri, for the unsafe code (needs nightly)
+rustup toolchain install nightly --component miri
+cargo +nightly miri test --lib queue::
+PROPTEST_CASES=10 MIRIFLAGS="-Zmiri-disable-isolation" \
+    cargo +nightly miri test --test behavior
+```
+
+`tests/behavior.rs` runs random sequences of up to 200 operations against
+each list, checked step by step against `Vec` or `VecDeque` as a reference
+model. On failure, proptest shrinks the input to a minimal reproduction.
+
+The million-node tests are skipped under Miri (`#[cfg_attr(miri, ignore)]`)
+because Miri is too slow for them.
+
+## Benchmarks
+
+```bash
+cargo bench
+open target/criterion/report/index.html   # charts
+```
+
+Results on an Apple Silicon Mac (Criterion means):
+
+**`push_front`, n items into an empty sequence**
+
+| n | List | Vec | Faster |
+|---|---|---|---|
+| 100 | 1.52 µs | 0.61 µs | Vec, 2.5x |
+| 1,000 | 15.1 µs | 21.4 µs | List, 1.4x |
+| 10,000 | 153 µs | 1,805 µs | List, 12x |
+
+The list is O(1) per push (about 15 ns, mostly the allocation), while `Vec`
+shifts every element on each `insert(0, ..)`, so it's O(n²) overall. `Vec`
+still wins at small sizes, where one cheap `memmove` beats a separate
+allocation per node.
+
+**Iteration, summing every element**
+
+| n | List per element | Vec per element | Vec faster by |
+|---|---|---|---|
+| 100 | 0.76 ns | 0.051 ns | 15x |
+| 1,000 | 0.90 ns | 0.052 ns | 17x |
+| 10,000 | 0.93 ns | 0.059 ns | 16x |
+
+Both are O(n), but `Vec`'s contiguous memory lets the compiler vectorize the
+sum, while the list follows a pointer per node, a serial chain of dependent
+loads.
+
+## Layout
+
+```
+src/
+  lib.rs        crate root: lints, modules, re-exports
+  list.rs       SinglyLinkedList (safe, Box links)
+  queue.rs      Queue (raw pointers, tail pointer)
+  sequence.rs   Sequence and BackSequence traits, Vec impl, drain_all
+tests/
+  behavior.rs   proptest model tests
+benches/
+  sequence.rs   Criterion benchmarks
+```
+
+C bindings for `Queue` are in the separate `seqlist-ffi` crate.
