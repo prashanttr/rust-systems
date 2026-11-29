@@ -1,35 +1,101 @@
+use std::{sync::Arc, time::Duration};
+
+use futures::StreamExt;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
+    io::AsyncWriteExt,
     net::{TcpListener, TcpStream, tcp::OwnedWriteHalf},
+    sync::Semaphore,
+    task::JoinSet,
+    time::timeout,
 };
+use tokio_util::{codec::{self, FramedRead}, sync::CancellationToken};
 
 use crate::{actor::StoreHandle, error::KvError, protocol::Command};
+
+const MAX_LINE_BYTES: usize = 4096;
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const MAX_CONNECTIONS: usize = 1000;
 
 pub struct ActorServer {}
 
 impl ActorServer {
-    pub async fn run(server_port: &str) {
-        let handle = StoreHandle::new();
+    pub async fn run(addr: &str) {
+        let store = StoreHandle::new();
+        let listener = TcpListener::bind(addr).await.expect("Failed to bind");
+        let semaphore = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+        let mut connections = JoinSet::new();
+        let shutdown = CancellationToken::new();
 
-        let listener = TcpListener::bind(server_port)
-            .await
-            .expect("Failed to bind on TCP port");
-        while let Ok((socket, _)) = listener.accept().await {
-            tokio::spawn(Self::handle_connection(socket, handle.clone()));
+        tokio::select! {
+            _ = Self::accept_loop(&listener, &store, &semaphore, &mut connections, &shutdown) => {}
+            _ = tokio::signal::ctrl_c() => eprintln!("shutting down"),
         }
+
+        shutdown.cancel();
+        // accept loop is gone; wait for in-flight connections
+        while connections.join_next().await.is_some() {}
     }
 
-    pub async fn handle_connection(socket: TcpStream, store: StoreHandle) {
-        if let Err(e) = Self::process_input(socket, store).await {
+    async fn accept_loop(
+        listener: &TcpListener,
+        store: &StoreHandle,
+        semaphore: &Arc<Semaphore>,
+        connections: &mut JoinSet<()>,
+        shutdown: &CancellationToken
+    ) {
+        loop {
+            while connections.try_join_next().is_some() {} // reap finished
+            let permit = semaphore
+                .clone()
+                .acquire_owned()
+                .await
+                .expect("semaphore closed");
+            let socket = match listener.accept().await {
+                Ok((socket, _)) => socket,
+                Err(e) => {
+                    eprintln!("accept error: {e}");
+                    continue;
+                }
+            };
+            let store = store.clone();
+            let shutdown = shutdown.clone();
+            connections.spawn(async move {
+                Self::handle_connection(socket, store, shutdown).await;
+                drop(permit);
+            });
+        }
+    }
+    pub async fn handle_connection(socket: TcpStream, store: StoreHandle, shutdown: CancellationToken) {
+        if let Err(e) = Self::process_input(socket, store, shutdown).await {
             eprintln!("connection error: {e}");
         }
     }
 
-    async fn process_input(socket: TcpStream, handle: StoreHandle) -> Result<(), KvError> {
+    async fn process_input(socket: TcpStream, handle: StoreHandle, shutdown: CancellationToken) -> Result<(), KvError> {
         let (reader, mut writer) = socket.into_split();
-        let reader = BufReader::new(reader);
-        let mut lines = reader.lines();
-        while let Some(line) = lines.next_line().await? {
+
+        let codec = codec::LinesCodec::new_with_max_length(MAX_LINE_BYTES);
+        let mut reader = FramedRead::new(reader, codec);
+        loop {
+            let frame = tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => return Ok(()),
+                res = timeout(IDLE_TIMEOUT, reader.next()) => match res {
+                    Ok(Some(frame)) => frame,
+                    Ok(None) => break,
+                    Err(_) => return Err(KvError::IdleTimeout),
+                },
+            };
+
+            let line = match frame {
+                Ok(line) => line,
+                Err(codec::LinesCodecError::MaxLineLengthExceeded) => {
+                    return Err(KvError::LineTooLong {
+                        max: MAX_LINE_BYTES,
+                    });
+                }
+                Err(codec::LinesCodecError::Io(e)) => return Err(e.into()),
+            };
             match Command::parse(&line) {
                 Ok(cmd) => {
                     match Self::execute_and_return_wire_response(&cmd, &handle).await {
