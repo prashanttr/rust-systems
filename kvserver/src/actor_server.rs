@@ -9,6 +9,7 @@ use tokio::{
     time::timeout,
 };
 use tokio_util::{codec::{self, FramedRead}, sync::CancellationToken};
+use tracing::{Instrument, debug, error, info, warn};
 
 use crate::{actor::StoreHandle, error::KvError, protocol::Command};
 
@@ -28,7 +29,7 @@ impl ActorServer {
 
         tokio::select! {
             _ = Self::accept_loop(&listener, &store, &semaphore, &mut connections, &shutdown) => {}
-            _ = tokio::signal::ctrl_c() => eprintln!("shutting down"),
+            _ = tokio::signal::ctrl_c() => info!("shutting down"),
         }
 
         shutdown.cancel();
@@ -50,10 +51,10 @@ impl ActorServer {
                 .acquire_owned()
                 .await
                 .expect("semaphore closed");
-            let socket = match listener.accept().await {
-                Ok((socket, _)) => socket,
+            let (socket, addr) = match listener.accept().await {
+                Ok(conn) => conn,
                 Err(e) => {
-                    eprintln!("accept error: {e}");
+                    error!("accept error: {e}");
                     continue;
                 }
             };
@@ -62,12 +63,12 @@ impl ActorServer {
             connections.spawn(async move {
                 Self::handle_connection(socket, store, shutdown).await;
                 drop(permit);
-            });
+            }.instrument(tracing::info_span!("conn", %addr)),);
         }
     }
     pub async fn handle_connection(socket: TcpStream, store: StoreHandle, shutdown: CancellationToken) {
         if let Err(e) = Self::process_input(socket, store, shutdown).await {
-            eprintln!("connection error: {e}");
+            warn!(error = %e, "connection ended with error");
         }
     }
 
@@ -116,7 +117,7 @@ impl ActorServer {
         cmd: &Command,
         handle: &StoreHandle,
     ) -> Result<String, KvError> {
-        println!("Executing command: {:?}", cmd);
+        debug!(?cmd, "executing"); 
 
         Ok(match cmd {
             Command::Get { key } => match handle.get(key).await? {
