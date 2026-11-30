@@ -22,6 +22,14 @@ pub struct StoreHandle {
     tx: mpsc::Sender<StoreRequest>,
 }
 
+impl Default for StoreHandle {
+    fn default() -> Self {
+        let (tx, rx) = mpsc::channel(16);
+        tokio::spawn(Actor::run_actor(rx));
+        Self { tx }
+    }
+}
+
 impl StoreHandle {
     pub fn new() -> Self {
         let (tx, rx) = mpsc::channel(16);

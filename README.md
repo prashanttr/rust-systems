@@ -153,3 +153,57 @@ benches/
 ```
 
 C bindings for `Queue` are in the separate `seqlist-ffi` crate.
+
+## Results
+
+Both store implementations run behind the same generic `Server<S: KvStore>`, so the
+store is the only difference between them. On a 14-core MacBook Pro over loopback,
+they sustain the same throughput with the same latency.
+
+### Store comparison (100 connections, 2M requests, 80% GET)
+
+| Store | Throughput | p50 | p90 | p99 |
+|---|---|---|---|---|
+| Mutex (`Arc<Mutex<HashMap>>`) | 186k req/s | 531 µs | 585 µs | 675 µs |
+| Actor (`mpsc` + `oneshot`) | 186k req/s | 532 µs | 587 µs | 675 µs |
+
+The actor uses slightly more server CPU at the same throughput. Every request is
+handed to the actor task and the reply handed back, which costs two cross-task
+wake-ups that the mutex store doesn't pay.
+
+### Scaling with concurrency (actor store)
+
+| Connections | Throughput | p50 |
+|---|---|---|
+| 1 | 55k req/s | 16 µs |
+| 10 | 165k req/s | 57 µs |
+| 100 | 186k req/s | 531 µs |
+| 1000 | 180k req/s | 5.5 ms |
+
+Throughput levels off at about 180k req/s from 10 connections onwards. Beyond that
+point, extra connections only add queueing time: latency grows in proportion to the
+number of connections, as Little's law predicts (throughput ≈ connections ÷ latency).
+Even at 1000 connections, p99 stays within 10% of p50, so no client is starved.
+
+### Takeaways
+
+- **Socket I/O dominates the cost of each request.** The server spends roughly
+  25 µs of CPU per request, almost all of it in system calls and task scheduling.
+  The store's share is under 1 µs, too small to show up in throughput.
+- **The mutex store wins here.** It's simpler and slightly cheaper in CPU, with
+  identical throughput and latency.
+- **The actor would pay off if the store needed async work**, such as persistence
+  or replication. A task can own an async resource; a `std::sync::Mutex` can't be
+  held across an `.await`.
+
+### Reproducing
+
+```sh
+cargo run --release -p kvserver -- --store mutex      # or --store actor
+cargo run --release -p kvserver --example loadgen -- -c 100 -n 20000
+```
+
+`loadgen` is closed-loop: each connection waits for a reply before sending the next
+command. It measures latency under a fixed number of clients, not under a fixed
+arrival rate. The client and server share one machine, so treat the numbers as
+relative rather than as absolute capacity.

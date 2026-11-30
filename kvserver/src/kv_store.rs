@@ -28,7 +28,8 @@ impl KvStore for Store {
     }
 
     async fn set(&self, key: &str, value: &str) -> Result<(), KvError> {
-        Ok(Store::set(self, key, value)) // sync call; a mutex can't fail here
+        Store::set(self, key, value); // sync call; a mutex can't fail here
+        Ok(())
     }
 
     async fn delete(&self, key: &str) -> Result<bool, KvError> {

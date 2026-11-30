@@ -1,3 +1,7 @@
 [workspace]
 members = ["kvserver","seqlist", "seqlist-ffi"]
 resolver = "3"
+
+[profile.profiling]
+inherits = "release"
+debug = true
