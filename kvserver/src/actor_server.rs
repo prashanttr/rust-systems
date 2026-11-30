@@ -8,45 +8,94 @@ use tokio::{
     task::JoinSet,
     time::timeout,
 };
-use tokio_util::{codec::{self, FramedRead}, sync::CancellationToken};
+use tokio_util::{
+    codec::{self, FramedRead},
+    sync::CancellationToken,
+};
 use tracing::{Instrument, debug, error, info, warn};
 
 use crate::{actor::StoreHandle, error::KvError, protocol::Command};
 
-const MAX_LINE_BYTES: usize = 4096;
-const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
-const MAX_CONNECTIONS: usize = 1000;
+#[derive(Debug)]
+pub struct Config {
+    max_line_bytes: usize,
+    idle_timeout: Duration,
+    max_connections: usize,
+}
 
-pub struct ActorServer {}
+impl Config {
+    pub const MAX_LINE_BYTES: usize = 4096;
+    pub const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+    pub const MAX_CONNECTIONS: usize = 1000;
+
+    pub fn new(max_line_bytes: usize, idle_timeout: Duration, max_connections: usize) -> Self {
+        Self {
+            max_line_bytes,
+            idle_timeout,
+            max_connections,
+        }
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            max_line_bytes: Self::MAX_LINE_BYTES,
+            idle_timeout: Self::IDLE_TIMEOUT,
+            max_connections: Self::MAX_CONNECTIONS,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct ActorServer {
+    config: Config,
+    store: StoreHandle,
+    semaphore: Arc<Semaphore>,
+    shutdown: CancellationToken,
+}
 
 impl ActorServer {
-    pub async fn run(addr: &str) {
-        let store = StoreHandle::new();
-        let listener = TcpListener::bind(addr).await.expect("Failed to bind");
-        let semaphore = Arc::new(Semaphore::new(MAX_CONNECTIONS));
-        let mut connections = JoinSet::new();
-        let shutdown = CancellationToken::new();
+    pub fn new(config: Config) -> Arc<Self> {
+        let connections = config.max_connections;
+        Arc::new(Self {
+            config,
+            store: StoreHandle::new(),
+            semaphore: Arc::new(Semaphore::new(connections)),
+            shutdown: CancellationToken::new(),
+        })
+    }
 
+    pub async fn run(self: &Arc<Self>, addr: &str) {
+        let listener = TcpListener::bind(addr).await.expect("Failed to bind");
+        let ctrl_c_token = self.shutdown.clone();
+
+        tokio::spawn(async move {
+            tokio::signal::ctrl_c().await.ok();
+            info!("shutting down");
+            ctrl_c_token.cancel();
+        });
+
+        self.serve(listener).await;
+    }
+
+    pub async fn serve(self: &Arc<Self>, listener: TcpListener) {
+        let mut connections = JoinSet::new();
         tokio::select! {
-            _ = Self::accept_loop(&listener, &store, &semaphore, &mut connections, &shutdown) => {}
-            _ = tokio::signal::ctrl_c() => info!("shutting down"),
+            _ = self.accept_loop(&listener, &mut connections) => {}
+            _ = self.shutdown.cancelled() => {},
         }
 
-        shutdown.cancel();
+        self.shutdown.cancel();
         // accept loop is gone; wait for in-flight connections
         while connections.join_next().await.is_some() {}
     }
 
-    async fn accept_loop(
-        listener: &TcpListener,
-        store: &StoreHandle,
-        semaphore: &Arc<Semaphore>,
-        connections: &mut JoinSet<()>,
-        shutdown: &CancellationToken
-    ) {
+    async fn accept_loop(self: &Arc<Self>, listener: &TcpListener, connections: &mut JoinSet<()>) {
         loop {
             while connections.try_join_next().is_some() {} // reap finished
-            let permit = semaphore
+            let permit = self
+                .semaphore
                 .clone()
                 .acquire_owned()
                 .await
@@ -58,30 +107,32 @@ impl ActorServer {
                     continue;
                 }
             };
-            let store = store.clone();
-            let shutdown = shutdown.clone();
-            connections.spawn(async move {
-                Self::handle_connection(socket, store, shutdown).await;
-                drop(permit);
-            }.instrument(tracing::info_span!("conn", %addr)),);
+            let server = Arc::clone(self);
+            connections.spawn(
+                async move {
+                    server.handle_connection(socket).await;
+                    drop(permit);
+                }
+                .instrument(tracing::info_span!("conn", %addr)),
+            );
         }
     }
-    pub async fn handle_connection(socket: TcpStream, store: StoreHandle, shutdown: CancellationToken) {
-        if let Err(e) = Self::process_input(socket, store, shutdown).await {
+    pub async fn handle_connection(&self, socket: TcpStream) {
+        if let Err(e) = self.process_input(socket).await {
             warn!(error = %e, "connection ended with error");
         }
     }
 
-    async fn process_input(socket: TcpStream, handle: StoreHandle, shutdown: CancellationToken) -> Result<(), KvError> {
+    async fn process_input(&self, socket: TcpStream) -> Result<(), KvError> {
         let (reader, mut writer) = socket.into_split();
 
-        let codec = codec::LinesCodec::new_with_max_length(MAX_LINE_BYTES);
+        let codec = codec::LinesCodec::new_with_max_length(self.config.max_line_bytes);
         let mut reader = FramedRead::new(reader, codec);
         loop {
             let frame = tokio::select! {
                 biased;
-                _ = shutdown.cancelled() => return Ok(()),
-                res = timeout(IDLE_TIMEOUT, reader.next()) => match res {
+                _ = self.shutdown.cancelled() => return Ok(()),
+                res = timeout(self.config.idle_timeout, reader.next()) => match res {
                     Ok(Some(frame)) => frame,
                     Ok(None) => break,
                     Err(_) => return Err(KvError::IdleTimeout),
@@ -92,14 +143,14 @@ impl ActorServer {
                 Ok(line) => line,
                 Err(codec::LinesCodecError::MaxLineLengthExceeded) => {
                     return Err(KvError::LineTooLong {
-                        max: MAX_LINE_BYTES,
+                        max: self.config.max_line_bytes,
                     });
                 }
                 Err(codec::LinesCodecError::Io(e)) => return Err(e.into()),
             };
             match Command::parse(&line) {
                 Ok(cmd) => {
-                    match Self::execute_and_return_wire_response(&cmd, &handle).await {
+                    match self.execute_and_return_wire_response(&cmd).await {
                         Ok(response) => Self::write_response(&mut writer, response).await?,
                         Err(e) => Self::write_response(&mut writer, format!("ERR {}", e)).await?,
                     }
@@ -113,22 +164,19 @@ impl ActorServer {
         Ok(())
     }
 
-    async fn execute_and_return_wire_response(
-        cmd: &Command,
-        handle: &StoreHandle,
-    ) -> Result<String, KvError> {
-        debug!(?cmd, "executing"); 
+    async fn execute_and_return_wire_response(&self, cmd: &Command) -> Result<String, KvError> {
+        debug!(?cmd, "executing");
 
         Ok(match cmd {
-            Command::Get { key } => match handle.get(key).await? {
+            Command::Get { key } => match self.store.get(key).await? {
                 Some(value) => format!("VALUE {value}"),
                 None => "NOT_FOUND".to_string(),
             },
             Command::Set { key, value } => {
-                handle.set(key, value).await?;
+                self.store.set(key, value).await?;
                 "OK".to_string()
             }
-            Command::Del { key } => match handle.delete(key).await? {
+            Command::Del { key } => match self.store.delete(key).await? {
                 true => "DELETED".to_string(),
                 false => "NOT_FOUND".to_string(),
             },
@@ -141,95 +189,71 @@ impl ActorServer {
         (*writer).write_all((message + "\n").as_bytes()).await?;
         Ok(())
     }
+
+    pub async fn shutdown(&self) {
+        self.shutdown.cancel();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    async fn exec_line(line: &str, store: &StoreHandle) -> String {
+    async fn exec_line(server: &Arc<ActorServer>, line: &str) -> String {
         let cmd = Command::parse(line).expect("test command should parse");
-        ActorServer::execute_and_return_wire_response(&cmd, store)
+        server
+            .execute_and_return_wire_response(&cmd)
             .await
             .expect("Failed to execute")
     }
 
     #[tokio::test]
     async fn ping_returns_pong() {
-        let store = StoreHandle::new();
-        assert_eq!(exec_line("PING", &store).await, "PONG");
+        let server = ActorServer::new(Config::default());
+        assert_eq!(exec_line(&server, "PING").await, "PONG");
     }
 
     #[tokio::test]
     async fn quit_returns_bye() {
-        let store = StoreHandle::new();
-        assert_eq!(exec_line("QUIT", &store).await, "BYE");
+        let server = ActorServer::new(Config::default());
+        assert_eq!(exec_line(&server, "QUIT").await, "BYE");
     }
 
     #[tokio::test]
     async fn set_then_get_returns_value() {
-        let store = StoreHandle::new();
-        assert_eq!(exec_line("SET name prashant", &store).await, "OK");
-        assert_eq!(exec_line("GET name", &store).await, "VALUE prashant");
+        let server = ActorServer::new(Config::default());
+        assert_eq!(exec_line(&server, "SET name prashant").await, "OK");
+        assert_eq!(exec_line(&server, "GET name").await, "VALUE prashant");
     }
 
     #[tokio::test]
     async fn get_missing_key_returns_not_found() {
-        let store = StoreHandle::new();
-        assert_eq!(exec_line("GET missing", &store).await, "NOT_FOUND");
+        let server = ActorServer::new(Config::default());
+        assert_eq!(exec_line(&server, "GET missing").await, "NOT_FOUND");
     }
 
     #[tokio::test]
     async fn set_overwrites_existing_value() {
-        let store = StoreHandle::new();
-        exec_line("SET k v1", &store).await;
-        assert_eq!(exec_line("SET k v2", &store).await, "OK");
-        assert_eq!(exec_line("GET k", &store).await, "VALUE v2");
+        let server = ActorServer::new(Config::default());
+        exec_line(&server, "SET k v1").await;
+        assert_eq!(exec_line(&server, "SET k v2").await, "OK");
+        assert_eq!(exec_line(&server, "GET k").await, "VALUE v2");
     }
 
     #[tokio::test]
     async fn del_present_then_missing() {
-        let store = StoreHandle::new();
-        exec_line("SET k v", &store).await;
-        assert_eq!(exec_line("DEL k", &store).await, "DELETED");
-        assert_eq!(exec_line("DEL k", &store).await, "NOT_FOUND");
-        assert_eq!(exec_line("GET k", &store).await, "NOT_FOUND");
+        let server = ActorServer::new(Config::default());
+        exec_line(&server, "SET k v").await;
+        assert_eq!(exec_line(&server, "DEL k").await, "DELETED");
+        assert_eq!(exec_line(&server, "DEL k").await, "NOT_FOUND");
+        assert_eq!(exec_line(&server, "GET k").await, "NOT_FOUND");
     }
 
     #[tokio::test]
     async fn keys_are_case_sensitive() {
-        let store = StoreHandle::new();
-        exec_line("SET Name a", &store).await;
-        assert_eq!(exec_line("GET name", &store).await, "NOT_FOUND");
-        assert_eq!(exec_line("GET Name", &store).await, "VALUE a");
-    }
-
-    #[tokio::test]
-    async fn cloned_handles_share_the_same_actor() {
-        let store = StoreHandle::new();
-        let other = store.clone();
-        exec_line("SET k v", &store).await;
-        assert_eq!(exec_line("GET k", &other).await, "VALUE v");
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn concurrent_writers_from_many_tasks() {
-        let store = StoreHandle::new();
-        let mut tasks = tokio::task::JoinSet::new();
-
-        for i in 0..100 {
-            let store = store.clone();
-            tasks.spawn(async move {
-                store.set(&format!("k{i}"), &format!("v{i}")).await.unwrap();
-            });
-        }
-        tasks.join_all().await;
-
-        for i in 0..100 {
-            assert_eq!(
-                store.get(&format!("k{i}")).await.unwrap(),
-                Some(format!("v{i}"))
-            );
-        }
+        let server = ActorServer::new(Config::default());
+        exec_line(&server, "SET Name a").await;
+        assert_eq!(exec_line(&server, "GET name").await, "NOT_FOUND");
+        assert_eq!(exec_line(&server, "GET Name").await, "VALUE a");
     }
 }

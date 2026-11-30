@@ -2,8 +2,10 @@
 name = "kvserver"
 version = "0.1.0"
 edition = "2024"
+description = "An async key-value server built with Tokio"
 
 [dependencies]
+clap = { version = "4.6.10", features = ["derive", "env"] }
 futures = "0.3.34"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["full"] }

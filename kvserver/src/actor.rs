@@ -17,7 +17,7 @@ enum StoreRequest {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct StoreHandle {
     tx: mpsc::Sender<StoreRequest>,
 }
