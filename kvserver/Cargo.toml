@@ -3,6 +3,7 @@ name = "kvserver"
 version = "0.1.0"
 edition = "2024"
 description = "An async key-value server built with Tokio"
+license = "MIT OR Apache-2.0"
 
 [dependencies]
 clap = { version = "4.6.10", features = ["derive", "env"] }
